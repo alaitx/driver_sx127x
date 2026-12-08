@@ -182,6 +182,7 @@ void print_packet(packet_t *p)
 packet_lifo_t lifo;
 static void mon_cb(netdev_t *dev, netdev_event_t event)
 {
+    netdev_t *netdev = &sx127x.netdev;
     if (event == NETDEV_EVENT_ISR) {
         msg_t msg;
 
@@ -207,6 +208,10 @@ static void mon_cb(netdev_t *dev, netdev_event_t event)
             packet_t p;
             str_to_packet(&p, message);
             p.jumps += 1;
+
+            uint32_t rand;    
+            netdev->driver->get(netdev, NETOPT_RANDOM, &rand, sizeof(rand));
+            rand = rand%500;
             if(p.jumps <= p.max_jumps){
                 if(in_lifo_packet(&lifo, &p)){
                     printf("\r\n[MSG] already resent\r\n");
@@ -216,6 +221,7 @@ static void mon_cb(netdev_t *dev, netdev_event_t event)
                     printf("\r\nRead package:\r\n");
                     print_packet(&p);
                     add_lifo_packet(&lifo, &p);
+                    ztimer_sleep(ZTIMER_SEC, rand);
                     send_packet(&p);
                     printf("[MSG] resent\r\n");
                 }
@@ -234,7 +240,6 @@ static void mon_cb(netdev_t *dev, netdev_event_t event)
         case NETDEV_EVENT_TX_COMPLETE:
             // sx127x_set_sleep(&sx127x);
             // Reputs us in listen mode
-            netdev_t *netdev = &sx127x.netdev;
             /* Switch to continuous listen mode */
             const netopt_enable_t single = false;
 
