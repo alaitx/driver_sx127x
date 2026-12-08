@@ -1,0 +1,5 @@
+init
+setup 125 10 8
+channel set 869495000
+syncword set 12
+listen
