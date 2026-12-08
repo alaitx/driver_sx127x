@@ -56,6 +56,8 @@ static kernel_pid_t _recv_pid;
 static char message[32];
 static sx127x_t sx127x;
 
+#define FIFO_MAX 12
+
 typedef enum {
 	text = 0
 } msg_type_t;
@@ -69,6 +71,11 @@ typedef struct {
 	char payload_len;
     char *payload;
 } packet_t;
+
+typedef struct {
+    int size;
+    packet_t lifo[FIFO_MAX];
+}packet_lifo_t;
 
 int listen_cmd(int, char**);
 static void mon_cb(netdev_t *dev, netdev_event_t event);
@@ -120,6 +127,47 @@ void str_to_packet(packet_t *p, char *str)
     p->payload = str+6;
 }
 
+void copy_packet(packet_t *dest, packet_t *src)
+{
+    dest->emitter_id = src->emitter_id;
+    dest->jumps = src->jumps;
+    dest->max_jumps = src->max_jumps;
+    dest->msg_type = src->msg_type;
+    dest->payload_len = src->payload_len;
+    strcpy(dest->payload, src->payload);
+}
+
+int same_packet(packet_t *p1, packet_t *p2)
+{
+    if((p1->emitter_id == p2->emitter_id) &&
+       (p1->max_jumps == p2->max_jumps) &&
+       (p1->msg_type == p2->msg_type) &&
+       (p1->payload_len == p2->payload_len) &&
+       (strcmp(p1->payload,p1->payload) == 0))
+    {
+        return 1;
+    }
+    return 0;
+}
+
+int in_lifo_packet(packet_lifo_t *lifo, packet_t *p)
+{
+    for(int i = 0; i < lifo->size; i++)
+    {
+        if(same_packet(p, &(lifo->lifo[i])))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void add_lifo_packet(packet_lifo_t *lifo, packet_t *p)
+{
+    copy_packet(&(lifo->lifo[lifo->size]), p);
+    lifo->size = (lifo->size + 1)%FIFO_MAX;
+}
+
 void print_packet(packet_t *p)
 {
     printf("emitter_id: %d\r\n", p->emitter_id);
@@ -131,6 +179,7 @@ void print_packet(packet_t *p)
     printf("payload: %s\r\n", p->payload);
 }
 
+packet_lifo_t lifo;
 static void mon_cb(netdev_t *dev, netdev_event_t event)
 {
     if (event == NETDEV_EVENT_ISR) {
@@ -158,11 +207,18 @@ static void mon_cb(netdev_t *dev, netdev_event_t event)
             packet_t p;
             str_to_packet(&p, message);
             p.jumps += 1;
-            printf("Read package:\r\n");
-            print_packet(&p);
             if(p.jumps <= p.max_jumps){
-                printf("message resend\r\n");
-                send_packet(&p);
+                if(in_lifo_packet(&lifo, &p)){
+                    printf("[MSG] already resent\r\n\n");
+                }
+                else
+                {
+                    printf("Read package:\r\n");
+                    print_packet(&p);
+                    add_lifo_packet(&lifo, &p);
+                    send_packet(&p);
+                    printf("[MSG] resent\r\n\n");
+                }
             }
             // printf("{Payload (hex): 0x");
             // for(size_t i = 0; i < len; i++){
@@ -759,6 +815,7 @@ static const shell_command_t shell_commands[] = {
 
 void configure_init(void)
 {
+    lifo.size = 0;
     char** tmp = NULL;
     char* syncword[] = {"","set","17"};
     char* setup[] = {"","125","11","8"};
