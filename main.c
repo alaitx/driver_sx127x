@@ -278,8 +278,11 @@ int my_send_cmd(int argc, char **argv)
 
 int temp_cmd(int argc, char **argv)
 {
+    (void)argc;
+    (void)argv;
     int16_t temp;
     lpsxxx_read_temp(&lp_cpt, &temp);
+    printf("%d,%02d°C\r\n", temp/100, temp%100);
     return 0;
 }
 
@@ -816,6 +819,7 @@ static const shell_command_t shell_commands[] = {
     { "listen",   "Start raw payload listener",              listen_cmd },
     { "reset",    "Reset the sx127x device",                 reset_cmd },
     { "repeater",    "repeater mode",           repeater_cmd },
+    { "temp",    "get temp",           temp_cmd },
     { NULL, NULL, NULL }
 };
 
