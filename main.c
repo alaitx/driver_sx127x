@@ -25,7 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
-
+#include "ztimer.h"
 #include "thread.h"
 #include "shell.h"
 //#include "shell_commands.h"
@@ -58,6 +58,9 @@ static sx127x_t sx127x;
 int configure_init(void) ;
 int mode_repetteur(int argc, char** argv);
 int send_test(int argc, char** argv);
+void listen(void);
+int send_payload(int argc, char **argv);
+int mode_recepteur(int argc, char** argv);
 
 int lora_setup_cmd(int argc, char **argv)
 {
@@ -269,6 +272,14 @@ int listen_cmd(int argc, char **argv)
     (void)argc;
     (void)argv;
 
+    listen();
+
+    printf("Listen mode set\n");
+
+    return 0;
+}
+
+void listen(void) {
     netdev_t *netdev = &sx127x.netdev;
     /* Switch to continuous listen mode */
     const netopt_enable_t single = false;
@@ -282,10 +293,6 @@ int listen_cmd(int argc, char **argv)
     netopt_state_t state = NETOPT_STATE_RX;
 
     netdev->driver->set(netdev, NETOPT_STATE, &state, sizeof(state));
-
-    printf("Listen mode set\n");
-
-    return 0;
 }
 
 int syncword_cmd(int argc, char **argv)
@@ -497,6 +504,7 @@ static void _event_cb(netdev_t *dev, netdev_event_t event)
         case NETDEV_EVENT_TX_COMPLETE:
             // sx127x_set_sleep(&sx127x);
             puts("Transmission completed");
+            listen();
             break;
 
         case NETDEV_EVENT_CAD_DONE:
@@ -504,6 +512,7 @@ static void _event_cb(netdev_t *dev, netdev_event_t event)
 
         case NETDEV_EVENT_TX_TIMEOUT:
             // sx127x_set_sleep(&sx127x);
+            listen();
             break;
 
         default:
@@ -575,7 +584,7 @@ int init_sx1272_cmd(int argc, char **argv)
 // TODO print airtime for rx and tx
 
 static const shell_command_t shell_commands[] = {
-	{ "init",    "Initialize SX1272",     					init_sx1272_cmd },
+	{ "init",    "Initialize SX1272",     					 init_sx1272_cmd },
 	{ "setup",    "Initialize LoRa modulation settings",     lora_setup_cmd },
     { "implicit", "Enable implicit header",                  implicit_cmd },
     { "crc",      "Enable CRC",                              crc_cmd },
@@ -588,8 +597,10 @@ static const shell_command_t shell_commands[] = {
     { "send",     "Send raw payload string",                 send_cmd },
     { "listen",   "Start raw payload listener",              listen_cmd },
     { "reset",    "Reset the sx127x device",                 reset_cmd },
-    { "repetter", "repeter", mode_repetteur},
-    { "test", "Test", send_test},
+    { "send_payload", "Sends a payload",                     send_payload},
+    { "repetter", "repeter",                                 mode_repetteur},
+    { "recepteur", "recepteur",                              mode_recepteur},
+    { "test", "Test",                                        send_test},
     { NULL, NULL, NULL }
 };
 
@@ -617,19 +628,43 @@ int main(void) {
 // LEN
 // NOMBRE SAUTS
 // NOMBRE MAX SAUTS
-
+#define NB_REPEATED_PACKET_SAVED 5
 #define MESSAGE_TEXT 0
 
+bool repeater = false;
+
 typedef struct packet {
-    uint8_t emtteur;
+    uint8_t emetteur;
     uint8_t recepteur;
     uint8_t nombre_sauts;
     uint8_t max_sauts;
     uint8_t type_message;
     uint8_t len;
-    char* payload;
+    char* message;
 } PACKET_T;
 
+
+void add_packet_known(PACKET_T packet);
+
+PACKET_T REPEATED_PACKETS[NB_REPEATED_PACKET_SAVED]; 
+
+void add_packet_known(PACKET_T packet) {
+    static int end=0;
+    REPEATED_PACKETS[end] = packet;
+    end = (end+1)%NB_REPEATED_PACKET_SAVED;
+}
+
+int is_packet_known(PACKET_T packet) {
+    bool is_known = false;
+    for (int i=0;i<NB_REPEATED_PACKET_SAVED;i++) {
+        if ( (REPEATED_PACKETS[i].emetteur == packet.emetteur) && (REPEATED_PACKETS[i].len == packet.len) && (REPEATED_PACKETS[i].max_sauts == packet.max_sauts) && (REPEATED_PACKETS[i].recepteur == packet.recepteur) && (REPEATED_PACKETS[i].type_message == packet.type_message) && (strcmp(REPEATED_PACKETS[i].message, packet.message) == 0)) {
+            is_known = true;
+            break;
+        }
+    }
+    return is_known;
+
+}
 
 int configure_init(void) 
 {
@@ -641,8 +676,8 @@ int configure_init(void)
     syncword_cmd(3,syncword);
     lora_setup_cmd(4,setup);
     channel_cmd(3,channel);
-    printf("Mode répetteur\n");
-    mode_repetteur(0,tmp);
+    // printf("Mode répetteur\n");
+    // mode_repetteur(0,tmp);
     return 0;
 
 }
@@ -652,32 +687,53 @@ static void _event_cb2(netdev_t *dev, netdev_event_t event);
 int mode_repetteur(int argc, char** argv) {
     netdev_t *netdev = &sx127x.netdev;
     char** tmp = NULL;
-    
+    printf("Mode repetteur");
     (void)argc;
     (void)argv;
     listen_cmd(0,tmp);
     netdev->event_callback = _event_cb2;
+    repeater = true;
+    return 0;
+}
+
+int mode_recepteur(int argc, char** argv) {
+    netdev_t *netdev = &sx127x.netdev;
+    char** tmp = NULL;
+    printf("Mode recepteur");
+    (void)argc;
+    (void)argv;
+    listen_cmd(0,tmp);
+    netdev->event_callback = _event_cb2;
+    repeater = false;
     return 0;
 }
 
 int send_custom_payload(PACKET_T p) {
     char payload[51];
-    payload[0] = p.emtteur;
+    
+    if (p.len > 45) {
+        printf("packet is too long, some data may have been ignored\n");
+        p.len = 45;
+    } 
+
+    payload[0] = p.emetteur;
     payload[1] = p.recepteur;
     payload[2] = p.nombre_sauts;
     payload[3] = p.max_sauts;
     payload[4] = p.type_message;
     payload[5] = p.len;
-    for (int len=0;len<45;len++){
-        payload[6+len] = p.payload[len];
-    }
+    memcpy(&payload[6], p.message,p.len);
+//    for (int len=0;len<45;len++){
+//        payload[6+len] = p.message[len];
+//    }
 
     printf("sending \"");
             for (int i=0;i<6+p.len;i++) {
                 printf("%02x",(uint8_t) payload[i]);
             }
+    payload[6+p.len] = '\0';
     printf("\" payload (%u bytes)\n",
-           strlen(p.payload)+1);
+           strlen(p.message)+1);
 
     iolist_t iolist = {
         .iol_base = payload,
@@ -720,38 +776,53 @@ static void _event_cb2(netdev_t *dev, netdev_event_t event)
         case NETDEV_EVENT_RX_COMPLETE:
             len = dev->driver->recv(dev, NULL, 0, 0);
             dev->driver->recv(dev, message, len, &packet_info);
-            printf("{Payload_hex: ");
-            for (size_t i=0;i<len;i++) {
-                printf("%02x",(uint8_t) message[i]);
-            }
-            printf(
-                ", Payload: \"%s\" (%d bytes), RSSI: %i, SNR: %i, TOA: %" PRIu32 "}\n",
-                message, (int)len,
-                packet_info.rssi, (int)packet_info.snr,
-                sx127x_get_time_on_air((const sx127x_t *)dev, len));
-            
-
             PACKET_T packet = {
-                .emtteur = message[0],
-                .recepteur = message[1],
-                .nombre_sauts = message[2],
-                .max_sauts = message[3],
-                .type_message = message[4],
-                .len = message[5],
-                .payload = &(message[6])
+                .emetteur = (message[0]),
+                .recepteur = (message[1]),
+                .nombre_sauts = (message[2]),
+                .max_sauts = (message[3]),
+                .type_message = (message[4]),
+                .len = (message[5]),
+                .message = &(message[6])
             };
+            if (repeater) {
+                printf("\t{Payload_hex: ");
+                for (size_t i=0;i<len;i++) {
+                    printf("%02x",(uint8_t) message[i]);
+                }
+                printf(
+                    ", Payload: \"%.45s\" (%d bytes), RSSI: %i, SNR: %i, TOA: %" PRIu32 "}\n",
+                    message, (int)len,
+                    packet_info.rssi, (int)packet_info.snr,
+                    sx127x_get_time_on_air((const sx127x_t *)dev, len));
+                
 
-            printf("\tEMMETEUR:%d\tRECEPTEUR:%d\tSAUTS:%d/%d\tTYPE:%d\tLEN:%d\n\tPAYLOAD:%s\n",packet.emtteur,packet.recepteur,packet.nombre_sauts,packet.max_sauts,packet.type_message,packet.len,packet.payload);
-            
-            if (packet.nombre_sauts < packet.max_sauts){
-                packet.nombre_sauts = packet.nombre_sauts + 1;
-                send_custom_payload(packet);
+                printf("\tEMMETEUR:%d\tRECEPTEUR:%d\tSAUTS:%d/%d\tTYPE:%d\tLEN:%d\tSEEN:%d\n\tPAYLOAD:%.45s\n",packet.emetteur,packet.recepteur,packet.nombre_sauts,packet.max_sauts,packet.type_message,packet.len,is_packet_known(packet),packet.message);
+
+                if ((packet.nombre_sauts < packet.max_sauts) && (is_packet_known(packet) == false)){
+                    packet.nombre_sauts = packet.nombre_sauts + 1;
+                    add_packet_known(packet);
+                        netdev_t *netdev = &sx127x.netdev;
+                        uint32_t rand;
+
+                        netdev->driver->get(netdev, NETOPT_RANDOM, &rand, sizeof(rand));
+                        ztimer_sleep(ZTIMER_MSEC,(unsigned int)rand%500);
+                    send_custom_payload(packet);
+                }
+            } else {
+                if (packet.recepteur == 6) {
+                    printf("\tEMMETEUR:%d\tRECEPTEUR:%d\tSAUTS:%d/%d\tTYPE:%d\tLEN:%d\n\tPAYLOAD:%.45s\n",packet.emetteur,packet.recepteur,packet.nombre_sauts,packet.max_sauts,packet.type_message,packet.len,packet.message);
+                } else {
+                    printf("Message not for me.\n");
+                }
             }
+            
             break;
 
         case NETDEV_EVENT_TX_COMPLETE:
             // sx127x_set_sleep(&sx127x);
-            puts("Transmission completed");
+            // puts("Transmission completed");
+            listen();
             break;
 
         case NETDEV_EVENT_CAD_DONE:
@@ -759,6 +830,7 @@ static void _event_cb2(netdev_t *dev, netdev_event_t event)
 
         case NETDEV_EVENT_TX_TIMEOUT:
             // sx127x_set_sleep(&sx127x);
+            listen();            
             break;
 
         default:
@@ -768,18 +840,38 @@ static void _event_cb2(netdev_t *dev, netdev_event_t event)
     }
 }
 
+int send_payload(int argc, char **argv) {
+
+    if (argc < 5) {
+        printf("usage: %s <emitter_id> <receiver_id> <max_jumps> <message>", argv[0]);
+        return -1;
+    }
+    PACKET_T packet = {
+        .emetteur = atoi(argv[1]),
+        .recepteur = atoi(argv[2]),
+        .nombre_sauts = 0,
+        .max_sauts = atoi(argv[3]),
+        .type_message = MESSAGE_TEXT,
+        .len = strlen(argv[4]) + 1,
+        .message = argv[4]
+    };
+    // printf("\t\tEMMETEUR:%d\tRECEPTEUR:%d\tSAUTS:%d/%d\tTYPE:%d\tLEN:%d\tSEEN:%d\n\tPAYLOAD:%.45s\n",packet.emetteur,packet.recepteur,packet.nombre_sauts,packet.max_sauts,packet.type_message,packet.len,is_packet_known(packet),packet.message);
+    send_custom_payload(packet);
+    return 0;
+}
+
 int send_test(int argc, char **argv) {
     (void)argc;
     (void)argv;
     char text[] = "Hello World!";
     PACKET_T packet = {
-        .emtteur = 6,
+        .emetteur = 6,
         .recepteur = 15,
         .nombre_sauts = 0,
         .max_sauts = 5,
         .type_message = MESSAGE_TEXT,
         .len = strlen(text),
-        .payload = text
+        .message = text
     };
     send_custom_payload(packet);
     return 0;
@@ -832,3 +924,7 @@ int send_test(int argc, char **argv) {
 
 //     return 0;
 // }
+
+
+
+///////////////////////////
