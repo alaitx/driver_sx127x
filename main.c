@@ -42,6 +42,9 @@
 
 #include "fmt.h"
 
+#include "lpsxxx.h"
+#include "lpsxxx_params.h"
+
 #define SX127X_LORA_MSG_QUEUE   (16U)
 #ifndef SX127X_STACKSIZE
 #define SX127X_STACKSIZE        (THREAD_STACKSIZE_DEFAULT)
@@ -56,10 +59,12 @@ static kernel_pid_t _recv_pid;
 static char message[32];
 static sx127x_t sx127x;
 
+lpsxxx_t lp_cpt;
 #define FIFO_MAX 12
 
 typedef enum {
-	text = 0
+	text = 0,
+    temp
 } msg_type_t;
 
 typedef struct {
@@ -268,6 +273,13 @@ int my_send_cmd(int argc, char **argv)
     }
     packet_t p = {(unsigned int)atoi(argv[1]), (unsigned int)atoi(argv[2]), 0, (unsigned int)atoi(argv[3]), 0, strlen(argv[4])+1, argv[4]};
     send_packet(&p);
+    return 0;
+}
+
+int temp_cmd(int argc, char **argv)
+{
+    int16_t temp;
+    lpsxxx_read_temp(&lp_cpt, &temp);
     return 0;
 }
 
@@ -815,6 +827,8 @@ void configure_init(void)
     char* syncword[] = {"","set","17"};
     char* setup[] = {"","125","11","8"};
     char* channel[] = {"","set","869000000"};
+    lpsxxx_init(&lp_cpt, &lpsxxx_params[0]);
+    lpsxxx_enable(&lp_cpt);
     init_sx1272_cmd(0,tmp);
     syncword_cmd(3,syncword);
     lora_setup_cmd(4,setup);

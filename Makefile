@@ -20,6 +20,7 @@ USEMODULE += shell_cmds_default
 USEMODULE += fmt
 USEMODULE += ztimer
 USEMODULE += ztimer_sec
+USEMODULE += lps22hb
 
 DRIVER ?= sx1272
 # use SX1276 by default
