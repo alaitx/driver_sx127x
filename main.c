@@ -211,7 +211,7 @@ static void mon_cb(netdev_t *dev, netdev_event_t event)
 
             uint32_t rand;    
             netdev->driver->get(netdev, NETOPT_RANDOM, &rand, sizeof(rand));
-            rand = rand%500;
+            rand = rand%10;
             if(p.jumps <= p.max_jumps){
                 if(in_lifo_packet(&lifo, &p)){
                     printf("\r\n[MSG] already resent\r\n");
