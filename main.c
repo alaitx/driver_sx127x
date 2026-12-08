@@ -177,7 +177,20 @@ static void mon_cb(netdev_t *dev, netdev_event_t event)
 
         case NETDEV_EVENT_TX_COMPLETE:
             // sx127x_set_sleep(&sx127x);
-            // puts("Transmission completed");
+            // Reputs us in listen mode
+            netdev_t *netdev = &sx127x.netdev;
+            /* Switch to continuous listen mode */
+            const netopt_enable_t single = false;
+
+            netdev->driver->set(netdev, NETOPT_SINGLE_RECEIVE, &single, sizeof(single));
+            const uint32_t timeout = 0;
+
+            netdev->driver->set(netdev, NETOPT_RX_TIMEOUT, &timeout, sizeof(timeout));
+
+            /* Switch to RX state */
+            netopt_state_t state = NETOPT_STATE_RX;
+
+            netdev->driver->set(netdev, NETOPT_STATE, &state, sizeof(state));
             break;
 
         case NETDEV_EVENT_CAD_DONE:
@@ -185,7 +198,7 @@ static void mon_cb(netdev_t *dev, netdev_event_t event)
 
         case NETDEV_EVENT_TX_TIMEOUT:
             // sx127x_set_sleep(&sx127x);
-            listen_cmd(0, NULL);
+            // listen_cmd(0, NULL);
             break;
 
         default:
