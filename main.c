@@ -209,15 +209,15 @@ static void mon_cb(netdev_t *dev, netdev_event_t event)
             p.jumps += 1;
             if(p.jumps <= p.max_jumps){
                 if(in_lifo_packet(&lifo, &p)){
-                    printf("[MSG] already resent\r\n\n");
+                    printf("\r\n[MSG] already resent\r\n");
                 }
                 else
                 {
-                    printf("Read package:\r\n");
+                    printf("\r\nRead package:\r\n");
                     print_packet(&p);
                     add_lifo_packet(&lifo, &p);
                     send_packet(&p);
-                    printf("[MSG] resent\r\n\n");
+                    printf("[MSG] resent\r\n");
                 }
             }
             // printf("{Payload (hex): 0x");
